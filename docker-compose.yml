@@ -1,0 +1,130 @@
+# =========================================================
+# APP MATCHING - Docker Compose
+# Khởi chạy 2 hệ quản trị CSDL: MySQL 8.0 + MongoDB 7.0
+# =========================================================
+
+services:
+
+  # ===================== MySQL 8.0 =====================
+  # Lưu trữ dữ liệu quan hệ (relational):
+  #   - users, social_profiles, dating_profiles
+  #   - swipes, matches, friendships, follows
+  #   - user_settings, reports
+  # Database: app_matching (tạo tự động qua init-mysql.sql)
+  mysql-db:
+    image: mysql:8.0
+    container_name: app_matching_mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD} # AppMatching@2026
+      MYSQL_DATABASE: ${MYSQL_DATABASE} # app_matching
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      # Dữ liệu persist qua restart
+      - mysql_data:/var/lib/mysql
+      # Script khởi tạo schema + tables (chỉ chạy lần đầu khi volume trống)
+      - ./scripts/init-mysql.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    command: >
+      --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --default-authentication-plugin=mysql_native_password
+    networks:
+      - app_network
+    healthcheck:
+      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # ===================== MongoDB 7.0 =====================
+  # Lưu trữ dữ liệu phi cấu trúc (NoSQL):
+  #   - posts (bài viết mạng xã hội)
+  #   - messages (tin nhắn chat + AI analysis)
+  # Database: dating_social_app (tạo tự động qua init-mongo.js)
+  mongo-db:
+    image: mongo:7.0
+    container_name: app_matching_mongo
+    restart: always
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USERNAME} # admin
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD} # AppMatching@2026
+      MONGO_INITDB_DATABASE: dating_social_app
+    ports:
+      - "${MONGO_PORT:-27017}:27017"
+    volumes:
+      # Dữ liệu persist qua restart
+      - mongo_data:/data/db
+      # Script khởi tạo collections + dummy data (chỉ chạy lần đầu)
+      - ./scripts/init-mongo.js:/docker-entrypoint-initdb.d/01-init-mongo.js:ro
+    networks:
+      - app_network
+    healthcheck:
+      test: [ "CMD", "mongosh", "--eval", "db.adminCommand('ping')", "-u", "${MONGO_USERNAME}", "-p", "${MONGO_PASSWORD}", "--authenticationDatabase", "admin" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # ===================== Redis 7 =====================
+  # Caching tốc độ cao & Message Queue cho AI
+  redis:
+    image: redis:7-alpine
+    container_name: app_matching_redis
+    restart: always
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    networks:
+      - app_network
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ===================== MinIO (S3 Storage) =====================
+  # Lưu trữ Hình ảnh, Video, Voice chat
+  minio:
+    image: minio/minio
+    container_name: app_matching_minio
+    restart: always
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"
+      - "9001:9001" # Cổng giao diện Web UI của MinIO
+    volumes:
+      - minio_data:/data
+    command: server /data --console-address ":9001"
+    networks:
+      - app_network
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:9000/minio/health/live" ]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+# Nhớ bổ sung thêm minio_data vào phần volumes ở cuối file:
+# volumes:
+#   mysql_data:
+#     name: app_matching_mysql_data
+#   mongo_data:
+#     name: app_matching_mongo_data
+#   minio_data:
+#     name: app_matching_minio_data
+
+# ===================== VOLUMES =====================
+# Named volumes đảm bảo dữ liệu không bị mất khi container restart
+volumes:
+  mysql_data:
+    name: app_matching_mysql_data
+  mongo_data:
+    name: app_matching_mongo_data
+  minio_data:
+    name: app_matching_minio_data
+
+# ===================== NETWORKS =====================
+networks:
+  app_network:
+    driver: bridge
+    name: app_matching_network
